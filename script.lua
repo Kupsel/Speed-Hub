@@ -13,6 +13,7 @@ local Window = Rayfield:CreateWindow({
 local Tab = Window:CreateTab("Ruch", 4483362458)
 local VisualsTab = Window:CreateTab("Visuals", 4483362458)
 local AimbotTab = Window:CreateTab("Aimbot", 4483362458)
+local RivalsTab = Window:CreateTab("Rivals", 4483362458)
 local SkinTab = Window:CreateTab("Skin", 4483362458)
 local UtilTab = Window:CreateTab("Utility", 4483362458)
 
@@ -33,19 +34,32 @@ local originalBrightness = nil
 local originalAmbient = nil
 local originalOutdoorAmbient = nil
 
--- Aimbot
+-- Aimbot ogólny
 local aimbotEnabled = false
 local aimbotFOV = 150
 local aimbotSmooth = 5
 local aimbotFriends = {}
 local aimbotConn = nil
 local fovCircle = nil
+local friendListLabel = nil
+local friendInput = ""
+
+-- Rivals aimbot
+local rivalsAimbotEnabled = false
+local rivalsAimbotConn = nil
+local rivalsFovCircle = nil
+local rivalsAimbotFOV = 150
+local rivalsAimbotSmooth = 5
+local rivalsAimbotFriends = {}
+local rivalsFriendInput = ""
+local rivalsFriendLabel = nil
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local camera = workspace.CurrentCamera
 local localPlayer = Players.LocalPlayer
+local lighting = game:GetService("Lighting")
 
 local function getHumanoid()
    if localPlayer and localPlayer.Character then
@@ -213,7 +227,6 @@ end
 -- FULLBRIGHT
 -- =====================
 local function enableFullbright()
-   local lighting = game:GetService("Lighting")
    originalBrightness = lighting.Brightness
    originalAmbient = lighting.Ambient
    originalOutdoorAmbient = lighting.OutdoorAmbient
@@ -229,7 +242,6 @@ local function enableFullbright()
 end
 
 local function disableFullbright()
-   local lighting = game:GetService("Lighting")
    if originalBrightness then lighting.Brightness = originalBrightness end
    if originalAmbient then lighting.Ambient = originalAmbient end
    if originalOutdoorAmbient then lighting.OutdoorAmbient = originalOutdoorAmbient end
@@ -245,7 +257,6 @@ end
 -- NIEBO
 -- =====================
 local originalSky = nil
-local lighting = game:GetService("Lighting")
 for _, v in pairs(lighting:GetChildren()) do
    if v:IsA("Sky") then
       originalSky = {
@@ -327,9 +338,8 @@ local skyPresets = {
 }
 
 -- =====================
--- AIMBOT
+-- AIMBOT OGÓLNY
 -- =====================
-
 local function isFriend(playerName)
    for _, name in pairs(aimbotFriends) do
       if name:lower() == playerName:lower() then return true end
@@ -340,35 +350,37 @@ end
 local function getClosestTarget()
    local closestPlayer = nil
    local closestDistance = aimbotFOV
+   local closestPart = nil
    local screenCenter = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
 
    for _, player in pairs(Players:GetPlayers()) do
       if player == localPlayer then continue end
       if isFriend(player.Name) then continue end
+      if localPlayer.Team and player.Team then
+         if localPlayer.Team == player.Team then continue end
+      end
 
       local char = player.Character
       if not char then continue end
 
-      local hrp = char:FindFirstChild("HumanoidRootPart")
       local hum = char:FindFirstChildOfClass("Humanoid")
-      if not hrp or not hum or hum.Health <= 0 then continue end
+      if not hum or hum.Health <= 0 then continue end
 
-      local head = char:FindFirstChild("Head")
-      local targetPart = head or hrp
+      local targetPart = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+      if not targetPart then continue end
 
       local screenPos, onScreen = camera:WorldToViewportPoint(targetPart.Position)
       if not onScreen then continue end
 
-      local screenVec = Vector2.new(screenPos.X, screenPos.Y)
-      local dist = (screenVec - screenCenter).Magnitude
-
+      local dist = (Vector2.new(screenPos.X, screenPos.Y) - screenCenter).Magnitude
       if dist < closestDistance then
          closestDistance = dist
          closestPlayer = player
+         closestPart = targetPart
       end
    end
 
-   return closestPlayer
+   return closestPlayer, closestPart
 end
 
 local function createFOVCircle()
@@ -377,62 +389,39 @@ local function createFOVCircle()
    fovCircle.Visible = true
    fovCircle.Radius = aimbotFOV
    fovCircle.Color = Color3.fromRGB(255, 255, 255)
-   fovCircle.Thickness = 1
+   fovCircle.Thickness = 1.5
    fovCircle.Filled = false
    fovCircle.Transparency = 0.8
    fovCircle.Position = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
 end
 
 local function removeFOVCircle()
-   if fovCircle then
-      fovCircle:Remove()
-      fovCircle = nil
-   end
+   if fovCircle then fovCircle:Remove() fovCircle = nil end
 end
 
 local function startAimbot()
    if aimbotConn then aimbotConn:Disconnect() end
    createFOVCircle()
-
    aimbotConn = RunService.Heartbeat:Connect(function()
-      -- Aktualizuj pozycję kółka FOV
       if fovCircle then
          fovCircle.Position = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
          fovCircle.Radius = aimbotFOV
       end
-
-      -- Aimbot działa tylko gdy PPM jest wciśnięty
       if not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return end
-
-      local target = getClosestTarget()
-      if not target or not target.Character then return end
-
-      local head = target.Character:FindFirstChild("Head")
-      local hrp = target.Character:FindFirstChild("HumanoidRootPart")
-      local aimPart = head or hrp
-      if not aimPart then return end
-
-      -- Smooth aimbot - interpolacja kamery w stronę celu
-      local targetCFrame = CFrame.new(camera.CFrame.Position, aimPart.Position)
+      local target, targetPart = getClosestTarget()
+      if not target or not targetPart then return end
+      local targetCFrame = CFrame.new(camera.CFrame.Position, targetPart.Position)
       camera.CFrame = camera.CFrame:Lerp(targetCFrame, 1 / aimbotSmooth)
    end)
 end
 
 local function stopAimbot()
-   if aimbotConn then
-      aimbotConn:Disconnect()
-      aimbotConn = nil
-   end
+   if aimbotConn then aimbotConn:Disconnect() aimbotConn = nil end
    removeFOVCircle()
 end
 
--- Lista znajomych - label do odświeżania
-local friendListLabel = nil
-
 local function getFriendListText()
-   if #aimbotFriends == 0 then
-      return "Lista pusta"
-   end
+   if #aimbotFriends == 0 then return "Lista pusta" end
    local text = ""
    for i, name in ipairs(aimbotFriends) do
       text = text .. i .. ". " .. name
@@ -442,13 +431,135 @@ local function getFriendListText()
 end
 
 -- =====================
+-- RIVALS AIMBOT
+-- =====================
+local RIVALS_PART_NAMES = {
+   "Head", "HumanoidRootPart", "UpperTorso", "Torso"
+}
+
+local function isRivalsFriend(playerName)
+   for _, name in pairs(rivalsAimbotFriends) do
+      if name:lower() == playerName:lower() then return true end
+   end
+   return false
+end
+
+local function getRivalsTargetPart(character)
+   if not character then return nil end
+   -- Szukaj po znanych nazwach
+   for _, name in ipairs(RIVALS_PART_NAMES) do
+      local part = character:FindFirstChild(name)
+      if part and part:IsA("BasePart") then return part end
+   end
+   -- Fallback: pierwszy BasePart który nie jest HRP
+   for _, part in pairs(character:GetDescendants()) do
+      if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+         return part
+      end
+   end
+   return nil
+end
+
+local function isRivalsPlayerAlive(character)
+   if not character then return false end
+   local hum = character:FindFirstChildOfClass("Humanoid")
+   if hum and hum.Health > 0 then return true end
+   -- Rivals może używać własnego systemu HP - sprawdź ValueBase
+   local hp = character:FindFirstChild("Health") or character:FindFirstChild("HP")
+   if hp and hp:IsA("NumberValue") and hp.Value > 0 then return true end
+   -- Ostatni fallback - czy postać jest w workspace
+   return character.Parent ~= nil
+end
+
+local function getRivalsClosestTarget()
+   local closestPlayer = nil
+   local closestDist = rivalsAimbotFOV
+   local closestPart = nil
+   local screenCenter = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
+
+   for _, player in pairs(Players:GetPlayers()) do
+      if player == localPlayer then continue end
+      if isRivalsFriend(player.Name) then continue end
+
+      -- Sprawdź team
+      if localPlayer.Team and player.Team then
+         if localPlayer.Team == player.Team then continue end
+      end
+
+      local char = player.Character
+      if not char then continue end
+      if not isRivalsPlayerAlive(char) then continue end
+
+      local part = getRivalsTargetPart(char)
+      if not part then continue end
+
+      local screenPos, onScreen = camera:WorldToViewportPoint(part.Position)
+      if not onScreen then continue end
+      if screenPos.Z <= 0 then continue end
+
+      local dist = (Vector2.new(screenPos.X, screenPos.Y) - screenCenter).Magnitude
+      if dist < closestDist then
+         closestDist = dist
+         closestPlayer = player
+         closestPart = part
+      end
+   end
+
+   return closestPlayer, closestPart
+end
+
+local function createRivalsFOV()
+   if rivalsFovCircle then rivalsFovCircle:Remove() end
+   rivalsFovCircle = Drawing.new("Circle")
+   rivalsFovCircle.Visible = true
+   rivalsFovCircle.Radius = rivalsAimbotFOV
+   rivalsFovCircle.Color = Color3.fromRGB(255, 50, 50)
+   rivalsFovCircle.Thickness = 1.5
+   rivalsFovCircle.Filled = false
+   rivalsFovCircle.Transparency = 0.8
+   rivalsFovCircle.Position = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
+end
+
+local function removeRivalsFOV()
+   if rivalsFovCircle then rivalsFovCircle:Remove() rivalsFovCircle = nil end
+end
+
+local function startRivalsAimbot()
+   if rivalsAimbotConn then rivalsAimbotConn:Disconnect() end
+   createRivalsFOV()
+   rivalsAimbotConn = RunService.Heartbeat:Connect(function()
+      if rivalsFovCircle then
+         rivalsFovCircle.Position = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
+         rivalsFovCircle.Radius = rivalsAimbotFOV
+      end
+      if not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return end
+      local target, targetPart = getRivalsClosestTarget()
+      if not target or not targetPart then return end
+      local targetCFrame = CFrame.new(camera.CFrame.Position, targetPart.Position)
+      camera.CFrame = camera.CFrame:Lerp(targetCFrame, 1 / rivalsAimbotSmooth)
+   end)
+end
+
+local function stopRivalsAimbot()
+   if rivalsAimbotConn then rivalsAimbotConn:Disconnect() rivalsAimbotConn = nil end
+   removeRivalsFOV()
+end
+
+local function getRivalsFriendListText()
+   if #rivalsAimbotFriends == 0 then return "Lista pusta" end
+   local text = ""
+   for i, name in ipairs(rivalsAimbotFriends) do
+      text = text .. i .. ". " .. name
+      if i < #rivalsAimbotFriends then text = text .. "\n" end
+   end
+   return text
+end
+
+-- =====================
 -- SKIN CHANGER
 -- =====================
-
--- Popularne ID skinów Roblox (koszule i spodnie)
 local skinPresets = {
    {name = "⬛ Czarny kombinezon",    shirt = "rbxassetid://6380832952",  pants = "rbxassetid://6380834087"},
-   {name = "⬜ Biały kombinezon",     shirt = "rbxassetid://6380832952",  pants = "rbxassetid://6380834087"},
    {name = "👔 Garnitur biznesowy",   shirt = "rbxassetid://7078309609",  pants = "rbxassetid://7078313071"},
    {name = "👕 Casualowy niebieski",  shirt = "rbxassetid://6022668740",  pants = "rbxassetid://6022670879"},
    {name = "🎽 Strój wojskowy",       shirt = "rbxassetid://474312879",   pants = "rbxassetid://474312905"},
@@ -462,26 +573,17 @@ local skinPresets = {
    {name = "🤖 Robot",               shirt = "rbxassetid://1302249397",  pants = "rbxassetid://1302250097"},
    {name = "🥷 Shinobi",             shirt = "rbxassetid://2775607838",  pants = "rbxassetid://2775615132"},
    {name = "🧥 Hoodie szary",         shirt = "rbxassetid://3936722045",  pants = "rbxassetid://3936724289"},
+   {name = "🎖️ Komandos",            shirt = "rbxassetid://474312879",   pants = "rbxassetid://474312905"},
 }
 
 local function applySkin(shirtId, pantsId)
    local char = localPlayer.Character
    if not char then return end
-
-   -- Shirt
    local shirt = char:FindFirstChildOfClass("Shirt")
-   if not shirt then
-      shirt = Instance.new("Shirt")
-      shirt.Parent = char
-   end
+   if not shirt then shirt = Instance.new("Shirt") shirt.Parent = char end
    shirt.ShirtTemplate = shirtId
-
-   -- Pants
    local pants = char:FindFirstChildOfClass("Pants")
-   if not pants then
-      pants = Instance.new("Pants")
-      pants.Parent = char
-   end
+   if not pants then pants = Instance.new("Pants") pants.Parent = char end
    pants.PantsTemplate = pantsId
 end
 
@@ -498,7 +600,6 @@ local function applyBodyColor(r, g, b)
       bodyColors.LeftLegColor3 = color
       bodyColors.RightLegColor3 = color
    end
-   -- Zmień też BaseParts
    for _, part in pairs(char:GetDescendants()) do
       if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
          part.Color = color
@@ -509,36 +610,21 @@ end
 -- =====================
 -- VISUALS TAB
 -- =====================
-
 VisualsTab:CreateToggle({
-   Name = "ESP / Hitboxy",
-   CurrentValue = false,
-   Flag = "ESP",
+   Name = "ESP / Hitboxy", CurrentValue = false, Flag = "ESP",
    Callback = function(Value)
       espEnabled = Value
-      if Value then
-         enableESP()
-         Rayfield:Notify({Title = "ESP", Content = "Hitboxy włączone!", Duration = 2})
-      else
-         disableESP()
-         Rayfield:Notify({Title = "ESP", Content = "Hitboxy wyłączone!", Duration = 2})
-      end
+      if Value then enableESP() Rayfield:Notify({Title="ESP",Content="Hitboxy włączone!",Duration=2})
+      else disableESP() Rayfield:Notify({Title="ESP",Content="Hitboxy wyłączone!",Duration=2}) end
    end,
 })
 
 VisualsTab:CreateToggle({
-   Name = "☀️ Fullbright",
-   CurrentValue = false,
-   Flag = "Fullbright",
+   Name = "☀️ Fullbright", CurrentValue = false, Flag = "Fullbright",
    Callback = function(Value)
       fullbrightEnabled = Value
-      if Value then
-         enableFullbright()
-         Rayfield:Notify({Title = "Fullbright", Content = "Fullbright włączony!", Duration = 2})
-      else
-         disableFullbright()
-         Rayfield:Notify({Title = "Fullbright", Content = "Fullbright wyłączony!", Duration = 2})
-      end
+      if Value then enableFullbright() Rayfield:Notify({Title="Fullbright",Content="Fullbright włączony!",Duration=2})
+      else disableFullbright() Rayfield:Notify({Title="Fullbright",Content="Fullbright wyłączony!",Duration=2}) end
    end,
 })
 
@@ -548,17 +634,14 @@ local presetNames = {}
 for _, preset in ipairs(skyPresets) do table.insert(presetNames, preset.name) end
 
 VisualsTab:CreateDropdown({
-   Name = "Wybierz niebo",
-   Options = presetNames,
-   CurrentOption = {"🌌 Galaktyka"},
-   MultipleOptions = false,
-   Flag = "SkyPreset",
+   Name = "Wybierz niebo", Options = presetNames,
+   CurrentOption = {"🌌 Galaktyka"}, MultipleOptions = false, Flag = "SkyPreset",
    Callback = function(Option)
       local chosen = type(Option) == "table" and Option[1] or Option
       for _, preset in ipairs(skyPresets) do
          if preset.name == chosen then
             setSky(preset.id)
-            Rayfield:Notify({Title = "Niebo", Content = "Ustawiono: " .. chosen, Duration = 2})
+            Rayfield:Notify({Title="Niebo",Content="Ustawiono: "..chosen,Duration=2})
             break
          end
       end
@@ -566,178 +649,178 @@ VisualsTab:CreateDropdown({
 })
 
 VisualsTab:CreateSection("🎨 Własny kolor nieba")
-
 local skyR, skyG, skyB = 135, 206, 235
 
-VisualsTab:CreateSlider({
-   Name = "Czerwony (R)", Range = {0, 255}, Increment = 1,
-   Suffix = "", CurrentValue = 135, Flag = "SkyR",
-   Callback = function(Value) skyR = Value end,
-})
-VisualsTab:CreateSlider({
-   Name = "Zielony (G)", Range = {0, 255}, Increment = 1,
-   Suffix = "", CurrentValue = 206, Flag = "SkyG",
-   Callback = function(Value) skyG = Value end,
-})
-VisualsTab:CreateSlider({
-   Name = "Niebieski (B)", Range = {0, 255}, Increment = 1,
-   Suffix = "", CurrentValue = 235, Flag = "SkyB",
-   Callback = function(Value) skyB = Value end,
-})
+VisualsTab:CreateSlider({Name="Czerwony (R)",Range={0,255},Increment=1,Suffix="",CurrentValue=135,Flag="SkyR",Callback=function(v) skyR=v end})
+VisualsTab:CreateSlider({Name="Zielony (G)",Range={0,255},Increment=1,Suffix="",CurrentValue=206,Flag="SkyG",Callback=function(v) skyG=v end})
+VisualsTab:CreateSlider({Name="Niebieski (B)",Range={0,255},Increment=1,Suffix="",CurrentValue=235,Flag="SkyB",Callback=function(v) skyB=v end})
+
 VisualsTab:CreateButton({
    Name = "✅ Zastosuj własny kolor",
    Callback = function()
       setSkyColor(skyR, skyG, skyB)
-      Rayfield:Notify({Title = "Niebo", Content = "Ustawiono kolor RGB(" .. skyR .. ", " .. skyG .. ", " .. skyB .. ")", Duration = 3})
+      Rayfield:Notify({Title="Niebo",Content="Ustawiono kolor RGB("..skyR..", "..skyG..", "..skyB..")",Duration=3})
    end,
 })
+
 VisualsTab:CreateButton({
    Name = "🔄 Reset nieba (oryginalne)",
    Callback = function()
       resetSky()
-      Rayfield:Notify({Title = "Niebo", Content = "Przywrócono oryginalne niebo!", Duration = 2})
+      Rayfield:Notify({Title="Niebo",Content="Przywrócono oryginalne niebo!",Duration=2})
    end,
 })
 
 -- =====================
 -- AIMBOT TAB
 -- =====================
-
 AimbotTab:CreateToggle({
-   Name = "🎯 Aimbot (PPM = celowanie)",
-   CurrentValue = false,
-   Flag = "Aimbot",
+   Name = "🎯 Aimbot (PPM = celowanie)", CurrentValue = false, Flag = "Aimbot",
    Callback = function(Value)
       aimbotEnabled = Value
-      if Value then
-         startAimbot()
-         Rayfield:Notify({Title = "Aimbot", Content = "Aimbot włączony! Trzymaj PPM aby celować.", Duration = 3})
-      else
-         stopAimbot()
-         Rayfield:Notify({Title = "Aimbot", Content = "Aimbot wyłączony!", Duration = 2})
-      end
+      if Value then startAimbot() Rayfield:Notify({Title="Aimbot",Content="Aimbot włączony! Trzymaj PPM.",Duration=3})
+      else stopAimbot() Rayfield:Notify({Title="Aimbot",Content="Aimbot wyłączony!",Duration=2}) end
    end,
 })
 
-AimbotTab:CreateSlider({
-   Name = "FOV (zasięg celowania)",
-   Range = {50, 500},
-   Increment = 10,
-   Suffix = "px",
-   CurrentValue = 150,
-   Flag = "AimbotFOV",
-   Callback = function(Value)
-      aimbotFOV = Value
-      if fovCircle then fovCircle.Radius = Value end
-   end,
-})
+AimbotTab:CreateSlider({Name="FOV (zasięg)",Range={50,500},Increment=10,Suffix="px",CurrentValue=150,Flag="AimbotFOV",
+   Callback=function(v) aimbotFOV=v if fovCircle then fovCircle.Radius=v end end})
 
-AimbotTab:CreateSlider({
-   Name = "Smoothness (płynność)",
-   Range = {1, 20},
-   Increment = 1,
-   Suffix = "",
-   CurrentValue = 5,
-   Flag = "AimbotSmooth",
-   Callback = function(Value)
-      aimbotSmooth = Value
-   end,
-})
+AimbotTab:CreateSlider({Name="Smoothness (płynność)",Range={1,20},Increment=1,Suffix="",CurrentValue=5,Flag="AimbotSmooth",
+   Callback=function(v) aimbotSmooth=v end})
 
 AimbotTab:CreateSection("👥 Lista znajomych (whitelist)")
 
-local friendInput = ""
-
 AimbotTab:CreateInput({
-   Name = "Nick znajomego",
-   PlaceholderText = "Wpisz nick...",
-   RemoveTextAfterFocusLost = false,
-   Flag = "FriendInput",
-   Callback = function(Value)
-      friendInput = Value
-   end,
+   Name="Nick znajomego", PlaceholderText="Wpisz nick...",
+   RemoveTextAfterFocusLost=false, Flag="FriendInput",
+   Callback=function(v) friendInput=v end,
 })
 
 AimbotTab:CreateButton({
    Name = "➕ Dodaj znajomego",
    Callback = function()
-      if friendInput == "" then
-         Rayfield:Notify({Title = "Aimbot", Content = "Wpisz nick znajomego!", Duration = 2})
-         return
-      end
-      -- Sprawdź duplikaty
+      if friendInput == "" then Rayfield:Notify({Title="Aimbot",Content="Wpisz nick!",Duration=2}) return end
       for _, name in pairs(aimbotFriends) do
          if name:lower() == friendInput:lower() then
-            Rayfield:Notify({Title = "Aimbot", Content = friendInput .. " już jest na liście!", Duration = 2})
-            return
+            Rayfield:Notify({Title="Aimbot",Content=friendInput.." już jest na liście!",Duration=2}) return
          end
       end
       table.insert(aimbotFriends, friendInput)
-      Rayfield:Notify({Title = "Aimbot", Content = "Dodano: " .. friendInput .. " do whitelisty!", Duration = 2})
-
-      -- Odśwież label
-      if friendListLabel then
-         friendListLabel:Set(getFriendListText())
-      end
+      Rayfield:Notify({Title="Aimbot",Content="Dodano: "..friendInput,Duration=2})
+      if friendListLabel then friendListLabel:Set(getFriendListText()) end
       friendInput = ""
    end,
 })
 
 AimbotTab:CreateButton({
-   Name = "➖ Usuń ostatniego znajomego",
+   Name = "➖ Usuń ostatniego",
    Callback = function()
-      if #aimbotFriends == 0 then
-         Rayfield:Notify({Title = "Aimbot", Content = "Lista jest pusta!", Duration = 2})
-         return
-      end
+      if #aimbotFriends == 0 then Rayfield:Notify({Title="Aimbot",Content="Lista jest pusta!",Duration=2}) return end
       local removed = table.remove(aimbotFriends)
-      Rayfield:Notify({Title = "Aimbot", Content = "Usunięto: " .. removed, Duration = 2})
-      if friendListLabel then
-         friendListLabel:Set(getFriendListText())
-      end
+      Rayfield:Notify({Title="Aimbot",Content="Usunięto: "..removed,Duration=2})
+      if friendListLabel then friendListLabel:Set(getFriendListText()) end
    end,
 })
 
 AimbotTab:CreateButton({
-   Name = "🗑️ Wyczyść całą listę",
+   Name = "🗑️ Wyczyść listę",
    Callback = function()
       aimbotFriends = {}
-      Rayfield:Notify({Title = "Aimbot", Content = "Lista znajomych wyczyszczona!", Duration = 2})
-      if friendListLabel then
-         friendListLabel:Set("Lista pusta")
+      Rayfield:Notify({Title="Aimbot",Content="Lista wyczyszczona!",Duration=2})
+      if friendListLabel then friendListLabel:Set("Lista pusta") end
+   end,
+})
+
+friendListLabel = AimbotTab:CreateParagraph({Title="📋 Lista znajomych", Content="Lista pusta"})
+
+-- =====================
+-- RIVALS TAB
+-- =====================
+RivalsTab:CreateSection("🎯 Rivals Aimbot")
+
+RivalsTab:CreateToggle({
+   Name = "🎯 Rivals Aimbot (PPM = celowanie)", CurrentValue = false, Flag = "RivalsAimbot",
+   Callback = function(Value)
+      rivalsAimbotEnabled = Value
+      if Value then
+         startRivalsAimbot()
+         Rayfield:Notify({Title="Rivals Aimbot",Content="Aimbot włączony! Trzymaj PPM.",Duration=3})
+      else
+         stopRivalsAimbot()
+         Rayfield:Notify({Title="Rivals Aimbot",Content="Aimbot wyłączony!",Duration=2})
       end
    end,
 })
 
--- Paragraph jako lista znajomych
-friendListLabel = AimbotTab:CreateParagraph({
-   Title = "📋 Aktualna lista znajomych",
-   Content = "Lista pusta",
+RivalsTab:CreateSlider({Name="FOV (zasięg wykrywania)",Range={50,600},Increment=10,Suffix="px",CurrentValue=150,Flag="RivalsAimbotFOV",
+   Callback=function(v) rivalsAimbotFOV=v if rivalsFovCircle then rivalsFovCircle.Radius=v end end})
+
+RivalsTab:CreateSlider({Name="Smoothness (płynność)",Range={1,20},Increment=1,Suffix="",CurrentValue=5,Flag="RivalsAimbotSmooth",
+   Callback=function(v) rivalsAimbotSmooth=v end})
+
+RivalsTab:CreateSection("👥 Whitelist znajomych")
+
+RivalsTab:CreateInput({
+   Name="Nick znajomego", PlaceholderText="Wpisz nick...",
+   RemoveTextAfterFocusLost=false, Flag="RivalsFriendInput",
+   Callback=function(v) rivalsFriendInput=v end,
 })
+
+RivalsTab:CreateButton({
+   Name = "➕ Dodaj znajomego",
+   Callback = function()
+      if rivalsFriendInput == "" then Rayfield:Notify({Title="Rivals",Content="Wpisz nick!",Duration=2}) return end
+      for _, name in pairs(rivalsAimbotFriends) do
+         if name:lower() == rivalsFriendInput:lower() then
+            Rayfield:Notify({Title="Rivals",Content=rivalsFriendInput.." już jest na liście!",Duration=2}) return
+         end
+      end
+      table.insert(rivalsAimbotFriends, rivalsFriendInput)
+      Rayfield:Notify({Title="Rivals",Content="Dodano: "..rivalsFriendInput,Duration=2})
+      if rivalsFriendLabel then rivalsFriendLabel:Set(getRivalsFriendListText()) end
+      rivalsFriendInput = ""
+   end,
+})
+
+RivalsTab:CreateButton({
+   Name = "➖ Usuń ostatniego",
+   Callback = function()
+      if #rivalsAimbotFriends == 0 then Rayfield:Notify({Title="Rivals",Content="Lista jest pusta!",Duration=2}) return end
+      local removed = table.remove(rivalsAimbotFriends)
+      Rayfield:Notify({Title="Rivals",Content="Usunięto: "..removed,Duration=2})
+      if rivalsFriendLabel then rivalsFriendLabel:Set(getRivalsFriendListText()) end
+   end,
+})
+
+RivalsTab:CreateButton({
+   Name = "🗑️ Wyczyść listę",
+   Callback = function()
+      rivalsAimbotFriends = {}
+      Rayfield:Notify({Title="Rivals",Content="Lista wyczyszczona!",Duration=2})
+      if rivalsFriendLabel then rivalsFriendLabel:Set("Lista pusta") end
+   end,
+})
+
+rivalsFriendLabel = RivalsTab:CreateParagraph({Title="📋 Lista znajomych", Content="Lista pusta"})
 
 -- =====================
 -- SKIN TAB
 -- =====================
-
 SkinTab:CreateSection("👕 Gotowe skiny")
 
 local skinNames = {}
 for _, skin in ipairs(skinPresets) do table.insert(skinNames, skin.name) end
 
+local selectedSkin = skinPresets[1]
+
 SkinTab:CreateDropdown({
-   Name = "Wybierz skin",
-   Options = skinNames,
-   CurrentOption = {"⬛ Czarny kombinezon"},
-   MultipleOptions = false,
-   Flag = "SkinPreset",
-   Callback = function(Option)
+   Name="Wybierz skin", Options=skinNames,
+   CurrentOption={skinPresets[1].name}, MultipleOptions=false, Flag="SkinPreset",
+   Callback=function(Option)
       local chosen = type(Option) == "table" and Option[1] or Option
       for _, skin in ipairs(skinPresets) do
-         if skin.name == chosen then
-            applySkin(skin.shirt, skin.pants)
-            Rayfield:Notify({Title = "Skin", Content = "Ustawiono: " .. chosen, Duration = 2})
-            break
-         end
+         if skin.name == chosen then selectedSkin = skin break end
       end
    end,
 })
@@ -745,13 +828,9 @@ SkinTab:CreateDropdown({
 SkinTab:CreateButton({
    Name = "✅ Zastosuj wybrany skin",
    Callback = function()
-      local chosen = Rayfield.Flags.SkinPreset and (type(Rayfield.Flags.SkinPreset.Value) == "table" and Rayfield.Flags.SkinPreset.Value[1] or Rayfield.Flags.SkinPreset.Value) or skinPresets[1].name
-      for _, skin in ipairs(skinPresets) do
-         if skin.name == chosen then
-            applySkin(skin.shirt, skin.pants)
-            Rayfield:Notify({Title = "Skin", Content = "Zastosowano: " .. chosen, Duration = 2})
-            break
-         end
+      if selectedSkin then
+         applySkin(selectedSkin.shirt, selectedSkin.pants)
+         Rayfield:Notify({Title="Skin",Content="Zastosowano: "..selectedSkin.name,Duration=2})
       end
    end,
 })
@@ -761,61 +840,34 @@ SkinTab:CreateSection("🎨 Własny skin (ID)")
 local customShirtId = ""
 local customPantsId = ""
 
-SkinTab:CreateInput({
-   Name = "ID Koszuli (asset ID)",
-   PlaceholderText = "np. 6380832952",
-   RemoveTextAfterFocusLost = false,
-   Flag = "CustomShirt",
-   Callback = function(Value) customShirtId = Value end,
-})
-
-SkinTab:CreateInput({
-   Name = "ID Spodni (asset ID)",
-   PlaceholderText = "np. 6380834087",
-   RemoveTextAfterFocusLost = false,
-   Flag = "CustomPants",
-   Callback = function(Value) customPantsId = Value end,
-})
+SkinTab:CreateInput({Name="ID Koszuli",PlaceholderText="np. 6380832952",RemoveTextAfterFocusLost=false,Flag="CustomShirt",Callback=function(v) customShirtId=v end})
+SkinTab:CreateInput({Name="ID Spodni",PlaceholderText="np. 6380834087",RemoveTextAfterFocusLost=false,Flag="CustomPants",Callback=function(v) customPantsId=v end})
 
 SkinTab:CreateButton({
    Name = "✅ Zastosuj własny skin",
    Callback = function()
       if customShirtId == "" and customPantsId == "" then
-         Rayfield:Notify({Title = "Skin", Content = "Wpisz przynajmniej jedno ID!", Duration = 2})
-         return
+         Rayfield:Notify({Title="Skin",Content="Wpisz przynajmniej jedno ID!",Duration=2}) return
       end
-      local s = customShirtId ~= "" and ("rbxassetid://" .. customShirtId) or ""
-      local p = customPantsId ~= "" and ("rbxassetid://" .. customPantsId) or ""
+      local s = customShirtId ~= "" and ("rbxassetid://"..customShirtId) or ""
+      local p = customPantsId ~= "" and ("rbxassetid://"..customPantsId) or ""
       applySkin(s, p)
-      Rayfield:Notify({Title = "Skin", Content = "Zastosowano własny skin!", Duration = 2})
+      Rayfield:Notify({Title="Skin",Content="Zastosowano własny skin!",Duration=2})
    end,
 })
 
 SkinTab:CreateSection("🖌️ Kolor ciała")
-
 local bodyR, bodyG, bodyB = 255, 200, 150
 
-SkinTab:CreateSlider({
-   Name = "Czerwony (R)", Range = {0, 255}, Increment = 1,
-   Suffix = "", CurrentValue = 255, Flag = "BodyR",
-   Callback = function(Value) bodyR = Value end,
-})
-SkinTab:CreateSlider({
-   Name = "Zielony (G)", Range = {0, 255}, Increment = 1,
-   Suffix = "", CurrentValue = 200, Flag = "BodyG",
-   Callback = function(Value) bodyG = Value end,
-})
-SkinTab:CreateSlider({
-   Name = "Niebieski (B)", Range = {0, 255}, Increment = 1,
-   Suffix = "", CurrentValue = 150, Flag = "BodyB",
-   Callback = function(Value) bodyB = Value end,
-})
+SkinTab:CreateSlider({Name="Czerwony (R)",Range={0,255},Increment=1,Suffix="",CurrentValue=255,Flag="BodyR",Callback=function(v) bodyR=v end})
+SkinTab:CreateSlider({Name="Zielony (G)",Range={0,255},Increment=1,Suffix="",CurrentValue=200,Flag="BodyG",Callback=function(v) bodyG=v end})
+SkinTab:CreateSlider({Name="Niebieski (B)",Range={0,255},Increment=1,Suffix="",CurrentValue=150,Flag="BodyB",Callback=function(v) bodyB=v end})
 
 SkinTab:CreateButton({
    Name = "✅ Zastosuj kolor ciała",
    Callback = function()
       applyBodyColor(bodyR, bodyG, bodyB)
-      Rayfield:Notify({Title = "Skin", Content = "Kolor ciała zmieniony!", Duration = 2})
+      Rayfield:Notify({Title="Skin",Content="Kolor ciała zmieniony!",Duration=2})
    end,
 })
 
@@ -829,155 +881,124 @@ SkinTab:CreateButton({
          if shirt then shirt:Destroy() end
          if pants then pants:Destroy() end
       end
-      Rayfield:Notify({Title = "Skin", Content = "Skin zresetowany!", Duration = 2})
+      Rayfield:Notify({Title="Skin",Content="Skin zresetowany!",Duration=2})
    end,
 })
 
 -- =====================
 -- RUCH TAB
 -- =====================
-
 local currentSpeed = 16
-Tab:CreateSlider({
-   Name = "Walk Speed", Range = {16, 500}, Increment = 1,
-   Suffix = "Speed", CurrentValue = 16, Flag = "WalkSpeed",
-   Callback = function(Value)
-      currentSpeed = Value
-      local hum = getHumanoid()
-      if hum then hum.WalkSpeed = Value end
-   end,
-})
+Tab:CreateSlider({Name="Walk Speed",Range={16,500},Increment=1,Suffix="Speed",CurrentValue=16,Flag="WalkSpeed",
+   Callback=function(v) currentSpeed=v local hum=getHumanoid() if hum then hum.WalkSpeed=v end end})
 
 local currentJump = 50
-Tab:CreateSlider({
-   Name = "Jump Power", Range = {50, 500}, Increment = 1,
-   Suffix = "Power", CurrentValue = 50, Flag = "JumpPower",
-   Callback = function(Value)
-      currentJump = Value
-      local hum = getHumanoid()
-      if hum then
-         hum.JumpPower = Value
-         hum.JumpHeight = Value / 10
-      end
-   end,
-})
+Tab:CreateSlider({Name="Jump Power",Range={50,500},Increment=1,Suffix="Power",CurrentValue=50,Flag="JumpPower",
+   Callback=function(v) currentJump=v local hum=getHumanoid() if hum then hum.JumpPower=v hum.JumpHeight=v/10 end end})
+
+Tab:CreateToggle({Name="Infinite Jump",CurrentValue=false,Flag="InfiniteJump",
+   Callback=function(v) infiniteJumpEnabled=v end})
 
 Tab:CreateToggle({
-   Name = "Infinite Jump", CurrentValue = false, Flag = "InfiniteJump",
-   Callback = function(Value) infiniteJumpEnabled = Value end,
-})
-
-Tab:CreateToggle({
-   Name = "Fly", CurrentValue = false, Flag = "Fly",
-   Callback = function(Value)
-      flyEnabled = Value
-      local char = localPlayer.Character
+   Name="Fly", CurrentValue=false, Flag="Fly",
+   Callback=function(Value)
+      flyEnabled=Value
+      local char=localPlayer.Character
       if not char then return end
-      local hrp = getRootPart()
-      local hum = getHumanoid()
+      local hrp=getRootPart()
+      local hum=getHumanoid()
       if Value then
-         hum.PlatformStand = true
-         bodyVelocity = Instance.new("BodyVelocity")
-         bodyVelocity.Velocity = Vector3.new(0, 0, 0)
-         bodyVelocity.MaxForce = Vector3.new(1e9, 1e9, 1e9)
-         bodyVelocity.Parent = hrp
-         bodyGyro = Instance.new("BodyGyro")
-         bodyGyro.MaxTorque = Vector3.new(1e9, 1e9, 1e9)
-         bodyGyro.CFrame = hrp.CFrame
-         bodyGyro.Parent = hrp
-         flyConn = RunService.Heartbeat:Connect(function()
+         hum.PlatformStand=true
+         bodyVelocity=Instance.new("BodyVelocity")
+         bodyVelocity.Velocity=Vector3.new(0,0,0)
+         bodyVelocity.MaxForce=Vector3.new(1e9,1e9,1e9)
+         bodyVelocity.Parent=hrp
+         bodyGyro=Instance.new("BodyGyro")
+         bodyGyro.MaxTorque=Vector3.new(1e9,1e9,1e9)
+         bodyGyro.CFrame=hrp.CFrame
+         bodyGyro.Parent=hrp
+         flyConn=RunService.Heartbeat:Connect(function()
             if not flyEnabled then return end
-            local moveDir = Vector3.new(0, 0, 0)
-            if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveDir = moveDir + camera.CFrame.LookVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveDir = moveDir - camera.CFrame.LookVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveDir = moveDir - camera.CFrame.RightVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveDir = moveDir + camera.CFrame.RightVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then moveDir = moveDir + Vector3.new(0, 1, 0) end
-            if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then moveDir = moveDir + Vector3.new(0, -1, 0) end
-            if moveDir.Magnitude > 0 then moveDir = moveDir.Unit end
-            bodyVelocity.Velocity = moveDir * flySpeed
-            bodyGyro.CFrame = camera.CFrame
+            local md=Vector3.new(0,0,0)
+            if UserInputService:IsKeyDown(Enum.KeyCode.W) then md=md+camera.CFrame.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.S) then md=md-camera.CFrame.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.A) then md=md-camera.CFrame.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.D) then md=md+camera.CFrame.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then md=md+Vector3.new(0,1,0) end
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then md=md+Vector3.new(0,-1,0) end
+            if md.Magnitude>0 then md=md.Unit end
+            bodyVelocity.Velocity=md*flySpeed
+            bodyGyro.CFrame=camera.CFrame
          end)
       else
-         if flyConn then flyConn:Disconnect() flyConn = nil end
-         if bodyVelocity then bodyVelocity:Destroy() bodyVelocity = nil end
-         if bodyGyro then bodyGyro:Destroy() bodyGyro = nil end
-         if hum then hum.PlatformStand = false end
+         if flyConn then flyConn:Disconnect() flyConn=nil end
+         if bodyVelocity then bodyVelocity:Destroy() bodyVelocity=nil end
+         if bodyGyro then bodyGyro:Destroy() bodyGyro=nil end
+         if hum then hum.PlatformStand=false end
       end
    end,
 })
 
-Tab:CreateSlider({
-   Name = "Fly Speed", Range = {10, 300}, Increment = 5,
-   Suffix = "Speed", CurrentValue = 50, Flag = "FlySpeed",
-   Callback = function(Value) flySpeed = Value end,
-})
+Tab:CreateSlider({Name="Fly Speed",Range={10,300},Increment=5,Suffix="Speed",CurrentValue=50,Flag="FlySpeed",
+   Callback=function(v) flySpeed=v end})
 
 Tab:CreateToggle({
-   Name = "Invisible", CurrentValue = false, Flag = "Invisible",
-   Callback = function(Value)
-      invisibleEnabled = Value
-      local player = localPlayer
-      if player and player.Character then
-         for _, part in pairs(player.Character:GetDescendants()) do
-            if part:IsA("BasePart") or part:IsA("Decal") then
-               part.Transparency = Value and 1 or 0
-            end
+   Name="Invisible", CurrentValue=false, Flag="Invisible",
+   Callback=function(Value)
+      invisibleEnabled=Value
+      if localPlayer.Character then
+         for _, part in pairs(localPlayer.Character:GetDescendants()) do
+            if part:IsA("BasePart") or part:IsA("Decal") then part.Transparency=Value and 1 or 0 end
          end
-         local hrp = getRootPart()
-         if hrp then hrp.Transparency = 1 end
+         local hrp=getRootPart()
+         if hrp then hrp.Transparency=1 end
       end
    end,
 })
 
 Tab:CreateButton({
-   Name = "Reset (Domyślne wartości)",
-   Callback = function()
-      currentSpeed = 16
-      currentJump = 50
-      local hum = getHumanoid()
-      if hum then hum.WalkSpeed = 16 hum.JumpPower = 50 end
-      Rayfield:Notify({Title = "Reset", Content = "Przywrócono domyślne wartości!", Duration = 3})
+   Name="Reset (Domyślne wartości)",
+   Callback=function()
+      currentSpeed=16 currentJump=50
+      local hum=getHumanoid()
+      if hum then hum.WalkSpeed=16 hum.JumpPower=50 end
+      Rayfield:Notify({Title="Reset",Content="Przywrócono domyślne wartości!",Duration=3})
    end,
 })
 
 -- =====================
 -- UTILITY TAB
 -- =====================
-
 UtilTab:CreateButton({
-   Name = "🔧 Załaduj BTools",
-   Callback = function()
+   Name="🔧 Załaduj BTools",
+   Callback=function()
       loadstring(game:HttpGet("https://raw.githubusercontent.com/adenalinabon-pixel/Client-sided-btools-script/refs/heads/main/The%20btools"))()
-      Rayfield:Notify({Title = "BTools", Content = "BTools zostały załadowane!", Duration = 3})
+      Rayfield:Notify({Title="BTools",Content="BTools zostały załadowane!",Duration=3})
    end,
 })
 
 UtilTab:CreateButton({
-   Name = "⛔ Unload skryptu",
-   Callback = function()
-      local hum = getHumanoid()
-      if hum then hum.WalkSpeed = 16 hum.JumpPower = 50 hum.PlatformStand = false end
-      if flyConn then flyConn:Disconnect() flyConn = nil end
-      if bodyVelocity then bodyVelocity:Destroy() bodyVelocity = nil end
-      if bodyGyro then bodyGyro:Destroy() bodyGyro = nil end
+   Name="⛔ Unload skryptu",
+   Callback=function()
+      local hum=getHumanoid()
+      if hum then hum.WalkSpeed=16 hum.JumpPower=50 hum.PlatformStand=false end
+      if flyConn then flyConn:Disconnect() flyConn=nil end
+      if bodyVelocity then bodyVelocity:Destroy() bodyVelocity=nil end
+      if bodyGyro then bodyGyro:Destroy() bodyGyro=nil end
       disableESP()
       stopAimbot()
+      stopRivalsAimbot()
       if fullbrightEnabled then disableFullbright() end
       resetSky()
-      local char = localPlayer.Character
+      local char=localPlayer.Character
       if char then
          for _, part in pairs(char:GetDescendants()) do
-            if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then part.Transparency = 0 end
-            if part:IsA("Decal") then part.Transparency = 0 end
+            if part:IsA("BasePart") and part.Name~="HumanoidRootPart" then part.Transparency=0 end
+            if part:IsA("Decal") then part.Transparency=0 end
          end
       end
-      flyEnabled = false
-      infiniteJumpEnabled = false
-      invisibleEnabled = false
-      espEnabled = false
-      fullbrightEnabled = false
-      aimbotEnabled = false
+      flyEnabled=false infiniteJumpEnabled=false invisibleEnabled=false
+      espEnabled=false fullbrightEnabled=false aimbotEnabled=false rivalsAimbotEnabled=false
       Rayfield:Destroy()
    end,
 })
@@ -985,38 +1006,34 @@ UtilTab:CreateButton({
 -- =====================
 -- PĘTLE I EVENTY
 -- =====================
-
 UserInputService.JumpRequest:Connect(function()
    if infiniteJumpEnabled then
-      local hum = getHumanoid()
+      local hum=getHumanoid()
       if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
    end
 end)
 
 RunService.Heartbeat:Connect(function()
-   local hum = getHumanoid()
+   local hum=getHumanoid()
    if hum then
-      if currentSpeed ~= 16 then hum.WalkSpeed = currentSpeed end
-      if currentJump ~= 50 then hum.JumpPower = currentJump end
+      if currentSpeed~=16 then hum.WalkSpeed=currentSpeed end
+      if currentJump~=50 then hum.JumpPower=currentJump end
    end
 end)
 
 localPlayer.CharacterAdded:Connect(function(char)
    task.wait(0.5)
-   local hum = char:FindFirstChildOfClass("Humanoid")
-   if hum then
-      hum.WalkSpeed = currentSpeed
-      hum.JumpPower = currentJump
-   end
+   local hum=char:FindFirstChildOfClass("Humanoid")
+   if hum then hum.WalkSpeed=currentSpeed hum.JumpPower=currentJump end
    if invisibleEnabled then
       for _, part in pairs(char:GetDescendants()) do
-         if part:IsA("BasePart") or part:IsA("Decal") then part.Transparency = 1 end
+         if part:IsA("BasePart") or part:IsA("Decal") then part.Transparency=1 end
       end
    end
-   flyEnabled = false
-   if flyConn then flyConn:Disconnect() flyConn = nil end
-   if bodyVelocity then bodyVelocity:Destroy() bodyVelocity = nil end
-   if bodyGyro then bodyGyro:Destroy() bodyGyro = nil end
+   flyEnabled=false
+   if flyConn then flyConn:Disconnect() flyConn=nil end
+   if bodyVelocity then bodyVelocity:Destroy() bodyVelocity=nil end
+   if bodyGyro then bodyGyro:Destroy() bodyGyro=nil end
 end)
 
 Rayfield:LoadConfiguration()
